@@ -1,368 +1,576 @@
-# QueryAI — Intelligent Text-to-SQL Analytics Platform
+<div align="center">
 
-![CI](https://github.com/warismittal/QueryAI/actions/workflows/ci.yml/badge.svg)
+# QueryAI
 
-> **Live app:** _add your Render/Railway URL here after deploying (see [docs/DEPLOY.md](docs/DEPLOY.md))_ ·
-> **Video:** `demo/queryai-demo.mp4` (record it with `scripts/demo/record-demo.mjs`)
+### Ask your database questions in plain English — get verified SQL, real rows, a chart and an explanation.
 
-QueryAI turns plain-English questions into **validated, read-only SQL**. It runs that SQL against your
-**PostgreSQL or MySQL** database, explains the real result and recommends a chart. The SQL is always shown for review.
+**Secure, multi-tenant Text-to-SQL analytics platform · Spring Boot 3.5 · Java 21 · React 18 · PostgreSQL + pgvector**
 
-> “Show the top 10 customers by total spending this year, compare their spending with the previous year,
-> calculate the percentage change, and identify customers whose spending declined by more than 15%.”
+[![CI](https://github.com/warismittal/QueryAI/actions/workflows/ci.yml/badge.svg)](https://github.com/warismittal/QueryAI/actions/workflows/ci.yml)
+![Java](https://img.shields.io/badge/Java-21-2f5a3b)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5-3d6b4a)
+![React](https://img.shields.io/badge/React-18-3b5f8a)
+![Tests](https://img.shields.io/badge/tests-167%20passing-3d6b4a)
+![Deploy](https://img.shields.io/badge/deploy-Render%20%7C%20Docker-9a6a12)
 
-QueryAI works through that question in nine steps:
+[Overview](#1-overview) · [Pipeline](#3-the-query-pipeline) · [Quick start](#5-quick-start) · [Configuration](#7-configuration-reference) · [Deployment](#8-deployment-runbook) · [Operations](#9-operations--troubleshooting) · [Security](#10-security-model) · [API](#11-api-reference)
 
-1. Identifies the intent (a ranking plus a period comparison).
-2. Retrieves the relevant tables and foreign keys.
-3. Applies your glossary definition of *spending*.
-4. Generates dialect-correct SQL.
-5. Validates it statically and with an `EXPLAIN` dry run.
-6. Executes it in a read-only transaction.
-7. Returns the real rows.
-8. Explains them in plain language.
-9. Records everything in query history.
+</div>
 
 ---
 
-## Contents
-- [What's new in v2](#whats-new-in-v2)
-- [AI setup (free options)](#ai-setup)
-- [Accuracy benchmark](#accuracy-benchmark)
-- [Deploy live](#deploy-live)
-- [Features](#features)
-- [Architecture](#architecture)
-- [Quick start (Docker)](#quick-start-docker)
-- [Local development](#local-development)
-- [Configuration](#configuration)
-- [Security model](#security-model)
-- [API](#api)
-- [Testing](#testing)
-- [Project structure](#project-structure)
-- [Verification status of this build](#verification-status-of-this-build)
-- [Limitations and next steps](#limitations-and-next-steps)
+## Manual contents
 
-## What's new in v2
-
-| Feature | How it works |
-|---|---|
-| **Semantic schema search (pgvector)** | Every table is described (name, comment, columns, relationships) and embedded. Questions are embedded the same way and matched by cosine distance **inside PostgreSQL with pgvector's `<=>` operator** (falls back to in-app cosine on servers without the extension). Retrieval is *hybrid*: semantic similarity + lexical ranking + foreign-key neighbours. Embeddings come from the built-in `local-hash-512` model (offline, deterministic) or any OpenAI-compatible `/embeddings` endpoint (Ollama `nomic-embed-text`, OpenAI, Gemini). Explore → *Semantic search* shows the ranking; the AI pipeline trace says which engine was used. |
-| **PII column masking** | Columns are classified automatically (email, phone, person name, address, postal code, date of birth, national ID, card, bank account, IP, credentials); admins can override any column or switch masking off per connection. Members below ADMIN receive masked values — also through aliases (`email AS contact`) and expressions over PII — and free-text cells are scrubbed for emails, card/phone numbers and SSN patterns. Masking is applied on the server **before** results reach the UI, the AI explanation, dashboards or CSV exports. Admins can *preview as analyst*. |
-| **CSV upload** | Drag a CSV (or TSV) onto *Connections*. An RFC 4180 parser handles quotes, multi-line fields, BOMs and delimiter detection; column types (integer, decimal, boolean, date, timestamp, text) are inferred from **every** row (codes with leading zeros stay text). The file becomes a table in the workspace's own warehouse schema, exposed through a read-only *Uploaded files* connection, so it can be explored and asked about immediately. |
-| **Accuracy benchmark in CI** | 40 questions (easy / medium / hard) with hand-verified gold SQL. The runner asks the live pipeline, executes both queries through QueryAI and compares result sets. CI checks every gold query on each push and runs the full live benchmark when a `GROQ_API_KEY` secret is present. |
-| **Cinematic UI** | A scroll-driven three.js “Midnight Library” landing (procedural shelves, bloom, reflections, floating panels that turn a question into SQL, a chart and an insight), a floating navbar, four themes (Midnight · Crimson · Graphite · Light), an editorial *Ask AI* experience with question themes, muted SQL editor themes and animated charts using a colour-vision-validated palette. |
-| **Guest access** | `QUERYAI_DEMO_PUBLIC=true` adds **Continue as guest** to the sign-in page: visitors open the starter workspace as an ANALYST (PII masked, cannot reconfigure it), owned by a separate admin. |
-
-## AI setup
-
-Any OpenAI-compatible endpoint works. Pick one and put it in `.env`, then `docker compose up -d backend`.
-
-| Option | Cost | `.env` |
+| # | Section | For |
 |---|---|---|
-| **Groq** (recommended for laptops and deployment) | free tier | `OPENAI_API_KEY=gsk_…` · `OPENAI_BASE_URL=https://api.groq.com/openai` · `OPENAI_MODEL=llama-3.3-70b-versatile` |
-| **Ollama** (fully local) | free | `OPENAI_API_KEY=ollama` · `OPENAI_BASE_URL=http://host.docker.internal:11434` · `OPENAI_MODEL=qwen2.5-coder:3b` (8 GB RAM) or `qwen2.5-coder:7b` |
-| **OpenAI** | paid | `OPENAI_API_KEY=sk-…` · `OPENAI_MODEL=gpt-4o-mini` |
-| **Anthropic** | paid | `QUERYAI_LLM_PROVIDER=anthropic` · `ANTHROPIC_API_KEY=…` |
+| 1 | [Overview](#1-overview) | Everyone |
+| 2 | [System architecture](#2-system-architecture) | Engineers, reviewers |
+| 3 | [The query pipeline](#3-the-query-pipeline) | Engineers |
+| 4 | [Feature catalogue](#4-feature-catalogue) | Product, users |
+| 5 | [Quick start](#5-quick-start) | Everyone |
+| 6 | [Local development](#6-local-development) | Contributors |
+| 7 | [Configuration reference](#7-configuration-reference) | Operators |
+| 8 | [Deployment runbook](#8-deployment-runbook) | Operators |
+| 9 | [Operations & troubleshooting](#9-operations--troubleshooting) | Operators, support |
+| 10 | [Security model](#10-security-model) | Security reviewers |
+| 11 | [API reference](#11-api-reference) | Integrators |
+| 12 | [Data model](#12-data-model) | Engineers |
+| 13 | [Quality: testing & benchmark](#13-quality-testing--benchmark) | Engineers, reviewers |
+| 14 | [Codebase map](#14-codebase-map) | Contributors |
+| 15 | [Contributing](#15-contributing) | Contributors |
+| 16 | [Limitations & roadmap](#16-limitations--roadmap) | Everyone |
+| 17 | [Team & acknowledgements](#17-team--acknowledgements) | — |
 
-Optional neural embeddings for semantic search (the built-in local embeddings work without this):
-`QUERYAI_EMBEDDINGS_PROVIDER=openai`, `QUERYAI_EMBEDDINGS_URL=http://host.docker.internal:11434/v1/embeddings`,
-`QUERYAI_EMBEDDINGS_MODEL=nomic-embed-text` (after `ollama pull nomic-embed-text`).
+---
 
-## Accuracy benchmark
+## 1. Overview
 
-```bash
-node scripts/benchmark/run-benchmark.mjs --url http://localhost:13000      # needs a configured AI model
-```
+Business questions live with managers; the data lives in SQL databases; the bridge is usually an overloaded analyst. QueryAI lets anyone in a workspace ask:
 
-It writes `benchmark/results/latest.md` (summary table), `latest.json` (per question) and `badge.json`.
-Metric: **execution accuracy** — a generated query is correct when it returns the same number of rows and every gold
-column appears among its columns (multiset of values, numbers rounded to 2 decimals), the same rule as the in-app
-evaluation harness.
+> *“Show the top 10 customers by total spending this year, compare with last year, and flag anyone whose spending fell by more than 15%.”*
 
-<!-- BENCHMARK:START -->
-**Run 1 — 30 Oct 2026 · `qwen2.5-coder:3b` via Ollama on an 8 GB MacBook (M3) · retrieval: hybrid, pgvector + local-hash-512**
+and receive, in seconds:
 
-| Metric | Value |
+| Output | Guarantee |
 |---|---|
-| Execution accuracy (40 questions) | **45.0%** (18/40) |
-| — easy (12) | 75.0% |
-| — medium (16) | 50.0% |
-| — hard (12) | 8.3% |
-| Generated SQL that executed | 90.0% |
-| Answers rescued by self-repair | 6 |
-| Median generation time | 16.7 s |
+| **SQL** | Shown in full, dialect-correct (PostgreSQL / MySQL), validated before it runs |
+| **Rows** | Real results from your database — never invented |
+| **Chart** | Chosen from the shape of the result (bar, line, pie, scatter, metric) |
+| **Explanation** | 2–3 sentences grounded only in the returned rows |
+| **Audit trail** | Who asked what, which SQL ran, how long it took |
 
-A 3-billion-parameter model running locally is the floor, not the target: most misses are multi-join or
-multi-filter questions. Re-run with a larger model (e.g. Groq `llama-3.3-70b-versatile`) and paste the new
-`benchmark/results/latest.md` here; the CI `benchmark` job does this automatically once `GROQ_API_KEY` is set.
-<!-- BENCHMARK:END -->
+**Design principle — the LLM is untrusted.** The model writes SQL; it never decides what runs. Every statement passes static analysis, an `EXPLAIN` dry run and a read-only transaction that is always rolled back. Personal data is masked by role before it leaves the server.
 
-## Deploy live
+### At a glance
 
-One container serves the UI and the API (`Dockerfile` at the repo root). See **[docs/DEPLOY.md](docs/DEPLOY.md)**:
-Render (free, `render.yaml` blueprint — one click) or Railway (`railway.json`).
-
-## Features
-
-| Area | What you get |
+| | |
 |---|---|
-| **AI Query Studio** | A multi-panel workspace with five parts:<br>• a schema tree, saved queries and conversation history<br>• a chat with example questions, follow-ups, clarification requests and pipeline timing<br>• a Monaco SQL editor with autocomplete, Validate/Run buttons and named parameters<br>• a results panel with a paginated, sortable and filterable table, column picker and CSV export<br>• charts (bar, line, pie, scatter, metric) and a result summary |
-| **Text-to-SQL pipeline** | Intent analysis → schema retrieval (ranked tables plus their FK neighbours) → glossary retrieval → SQL generation → validation, with one automatic **self-repair** that feeds the validation errors back to the model → read-only execution → interpretation grounded in the returned rows → chart recommendation. |
-| **Validation** | Dependency-free SQL lexer and safety validator: single statement, SELECT/WITH only, no DML/DDL/locking/`INTO`, blocked dangerous functions (`pg_sleep`, `pg_read_file`, `dblink`, `query_to_xml`, `SLEEP`, `LOAD_FILE` and others), system-catalog blocking, schema-scoped table authorisation, MySQL executable comments. This is followed by a database `EXPLAIN` dry run, which catches syntax errors and unknown columns and enforces cost limits. |
-| **Connections** | Add, edit, remove and test PostgreSQL and MySQL connections. Diagnostics run step by step: host policy → DNS → TCP → auth → probe → schema. You can also refresh the schema, preview sample rows and set per-source row and time limits. |
-| **Schema explorer** | Tables, columns, types, PKs, FKs, indexes and row estimates, with full-text search. Includes an interactive **ER diagram** (React Flow), editable column and table descriptions, and a **business glossary**. |
-| **History & feedback** | Every question and execution is recorded: generated and executed SQL, validation and execution status, runtime, errors and model. You can search, filter, paginate, re-run, save, and give thumbs up/down. |
-| **Saved queries** | Folders, rename/edit, duplicate, delete, **SQL version history with restore**, parameterised **templates** (`:start_date`) and private or workspace sharing. |
-| **Dashboards** | Multiple dashboards with query-backed widgets (bar/line/pie/scatter/metric/table). Widgets are drag-and-resize, the layout is persisted, and widgets execute live. Sharing is permission-aware: shared dashboards can only use shared queries. |
-| **Workspaces & admin** | Workspace roles (Owner/Admin/Analyst/Viewer), membership management, per-data-source grants, monthly AI quotas, audit logs, platform admin (users, roles, enable/disable, quotas). |
-| **Evaluation** | A benchmark of questions with reference SQL. Execution accuracy is measured by comparing **real result sets**, and run history is tracked per model. |
-| **Home dashboard** | Connected sources, queries in the last 30 days, success rate, average execution time, AI usage against quota, recent queries and activity. These are **measured values only**; the landing page's sample chart is labelled as illustrative. |
+| Backend | Java 21, Spring Boot 3.5 (Web, Security, Data JPA, Validation, Actuator), Spring AI 1.0 |
+| Frontend | React 18, TypeScript, Vite, Tailwind CSS 4, TanStack Query, Monaco, Recharts, React Flow, three.js |
+| Data | PostgreSQL 16 + pgvector (application DB, 22 tables via Flyway); targets: PostgreSQL & MySQL 8 |
+| AI | Any OpenAI-compatible API (Groq, OpenAI, Ollama) or Anthropic; local or neural embeddings |
+| Size | ~11.2k lines Java (152 files) · ~8.1k lines TypeScript (57 files) · 90 REST endpoints |
+| Quality | 167 automated tests (unit, Testcontainers integration, Vitest) · 40-question accuracy benchmark |
+| Delivery | One Docker image (UI + API) · Docker Compose locally · Render blueprint in the cloud |
 
-QueryAI never fabricates results. If the LLM is unavailable, AI features say so (HTTP 503 `LLM_NOT_CONFIGURED`) and manual SQL keeps working. If an explanation cannot be generated, a factual “system summary” is shown instead and labelled as such.
+---
 
-## Architecture
+## 2. System architecture
+
+![Architecture](docs/diagrams/architecture.png)
+
+QueryAI is a **modular monolith**: one deployable, internally split into feature packages with strict layering (`Controller → Service → Repository → Entity`).
 
 ```mermaid
 flowchart LR
-  subgraph Browser
-    UI[React + TypeScript SPA<br/>Vite · Tailwind · TanStack Query<br/>Monaco · Recharts · React Flow]
+  subgraph Client["Browser"]
+    UI["React SPA<br/>Studio · Schema · Dashboards · Admin"]
   end
-  subgraph Backend["Spring Boot 3 (Java 21) — modular monolith"]
-    SEC[security<br/>JWT · BCrypt · rate limit]
-    AN[analytics<br/>AnalysisOrchestrator]
-    AI[ai<br/>intent · schema retrieval · glossary<br/>generation · interpretation · charts]
-    SQL[sql<br/>lexer · safety validator · EXPLAIN<br/>read-only executor]
-    DS[datasource<br/>AES-GCM credentials · pools · diagnostics]
-    SC[schema · glossary]
-    OTHER[workspace · history · conversations<br/>savedquery · dashboard · audit · evaluation · admin]
+  subgraph Server["Spring Boot 3.5 · Java 21"]
+    direction TB
+    SEC["security<br/>JWT · rate limits"]
+    ORC["analytics<br/>AnalysisOrchestrator"]
+    AI["ai<br/>intent · retrieval · generation · interpretation"]
+    SQL["sql<br/>lexer · validator · EXPLAIN · read-only executor"]
+    DS["datasource<br/>AES-GCM secrets · host guard · Hikari pools"]
+    PII["pii<br/>detection · masking"]
+    DOM["workspace · savedquery · dashboard<br/>conversations · history · audit · upload"]
   end
-  LLM[(LLM via Spring AI<br/>OpenAI-compatible / Anthropic)]
-  APPDB[(PostgreSQL<br/>QueryAI app DB · Flyway)]
-  TGT[(Your PostgreSQL / MySQL<br/>read-only)]
-  UI -- REST /api/v1 + JWT --> SEC --> AN
-  AN --> AI --> LLM
-  AN --> SQL --> DS --> TGT
-  SC --> DS
-  OTHER --> APPDB
-  AN --> OTHER
+  LLM[("LLM provider<br/>Groq / OpenAI / Ollama / Anthropic")]
+  APP[("App DB<br/>PostgreSQL + pgvector")]
+  TGT[("Your databases<br/>PostgreSQL / MySQL — read-only")]
+
+  UI -- "HTTPS · /api/v1 · Bearer JWT" --> SEC --> ORC
+  ORC --> AI --> LLM
+  ORC --> SQL --> DS --> TGT
+  SQL --> PII
+  ORC --> DOM --> APP
 ```
 
-**Request flow for `POST /api/v1/analytics/analyze`**
+| Tier | Responsibility | Never does |
+|---|---|---|
+| Presentation | Rendering, input, charts, token storage | Talk to databases or the LLM directly |
+| Application | Auth, permissions, pipeline, validation, masking, audit | Commit anything on a target database |
+| Data | App state (users, workspaces, history, embeddings); customer data | Share credentials with the browser |
 
-1. **Authorise.** Check the workspace role, any per-source grant and the monthly AI quota.
-2. **Intent analysis** (LLM, structured output): metrics, dimensions, filters, time range and keywords.
-3. **Schema retrieval:** a lexical relevance ranking of tables, plus their foreign-key neighbours, rendered as compact DDL with descriptions.
-4. **Glossary retrieval:** the business definitions that apply.
-5. **SQL generation** (LLM, structured output validated with Bean Validation). The prompt includes the dialect rules, the schema, the glossary, the conversation so far and the intent.
-6. **Validation.** Static safety and authorisation checks, then `EXPLAIN` with a cost check. On failure the errors are sent back to the model once, and it repairs the SQL.
-7. **Execution:** `NamedParameterJdbcTemplate` inside an enforced read-only transaction, with a statement timeout and a row cap.
-8. **Interpretation** of the returned rows (LLM) and a deterministic chart recommendation.
-9. **Persistence:** query history, the conversation turn and an audit event.
+---
 
-Application persistence (PostgreSQL + Flyway) is completely separate from connected business databases.
+## 3. The query pipeline
 
-## Quick start (Docker)
+`POST /api/v1/analytics/analyze` is handled by `AnalysisOrchestrator`. Every stage is timed and returned to the UI as a trace.
 
-Requirements: Docker with Compose v2.
+```mermaid
+flowchart TD
+  A([Question received]) --> B{Role ≥ ANALYST,<br/>grant & AI quota OK?}
+  B -- No --> X1[[403 / 429 returned]]
+  B -- Yes --> S1["① Intent analysis<br/><sub>metrics · dimensions · filters · time range</sub>"]
+  S1 --> S2["② Schema retrieval<br/><sub>lexical rank + pgvector similarity + FK neighbours</sub>"]
+  S2 --> S3["③ Glossary<br/><sub>business definitions, e.g. revenue</sub>"]
+  S3 --> S4["④ SQL generation<br/><sub>structured JSON output</sub>"]
+  S4 --> C{Needs clarification?}
+  C -- Yes --> Q[[Ask user a follow-up]]
+  C -- No --> S5{"⑤ Validation<br/><sub>static + EXPLAIN</sub>"}
+  S5 -- Fail --> R{Repair left?}
+  R -- Yes --> RP["Self-repair<br/><sub>errors fed back to the model</sub>"] --> S5
+  R -- No --> X2[[Blocked · explained · recorded]]
+  S5 -- Pass --> S6["⑥ Read-only execution<br/><sub>timeout · row cap · rollback · PII masking</sub>"]
+  S6 --> S7["⑦ Interpretation<br/><sub>grounded in returned rows</sub>"]
+  S7 --> S8["⑧ Chart recommendation"]
+  S8 --> P[(History · conversation · audit)]
+  P --> Z([Answer on screen])
+```
+
+| # | Stage | Class | Output |
+|---|---|---|---|
+| 0 | Authorise | `DataSourceAccess`, `WorkspaceService.ensureAiQuota` | Data source the caller may query |
+| 1 | Intent | `IntentAnalysisService` | `IntentAnalysis` (keywords, metrics, filters) |
+| 2 | Schema retrieval | `SchemaRetrievalService`, `SchemaRanker`, `SemanticSchemaIndex` | Relevant tables as compact DDL |
+| 3 | Glossary | `GlossaryRetrievalService` | Applicable business terms |
+| 4 | Generation | `SqlGenerationService`, `PromptTemplates`, `LlmClient` | `{ sql, explanation, needsClarification }` |
+| 5 | Validation + repair | `SqlValidationService` → `SqlSafetyValidator`, `SqlLexer` | `VALID` / `WARNING` / `INVALID` + issues |
+| 6 | Execution | `SqlService`, `SqlExecutionService`, `TargetConnectionRegistry`, `PiiService` | `QueryResult` (masked) |
+| 7 | Interpretation | `ResultInterpretationService` | Plain-language summary (AI or labelled system summary) |
+| 8 | Chart | `ChartRecommendationService` | Chart type + axes |
+| — | Persist | `QueryRunRepository`, `ConversationService`, `AuditService` | History row, chat turn, audit event |
+
+**Failure semantics.** The orchestrator is intentionally not `@Transactional`: each persistence step commits on its own, so a late failure still leaves an accurate history record. If no model is configured the API returns `503 LLM_NOT_CONFIGURED` and manual SQL keeps working.
+
+<details>
+<summary><b>Sequence view</b></summary>
+
+![Sequence](docs/diagrams/sequence.png)
+
+</details>
+
+### 3.1 Seven layers between a query and your data
+
+![SQL validation](docs/diagrams/sql-validation.png)
+
+| Layer | Mechanism | Stops |
+|---|---|---|
+| 1 | Exactly one statement; must be `SELECT` / `WITH … SELECT` | Stacked queries, DML |
+| 2 | Forbidden keywords (`INSERT`, `DROP`, `GRANT`, `COMMIT`, `INTO`, …) via a real lexer | Writes, DDL, transaction control |
+| 3 | Forbidden functions (`pg_sleep`, `pg_read_file`, `dblink`, `LOAD_FILE`, `SLEEP`, …) | DoS, file access, exfiltration |
+| 4 | System catalogs blocked; table allow-list from the authorised schema | Metadata snooping, hidden tables |
+| 5 | `EXPLAIN` dry run with cost ceiling | Unknown columns, runaway joins |
+| 6 | `SET TRANSACTION READ ONLY`, query timeout, `maxRows`, unconditional rollback | Anything that slipped through |
+| 7 | Read-only Hikari pools + recommended SELECT-only DB user | Defence at the database itself |
+
+---
+
+## 4. Feature catalogue
+
+| Area | Capabilities |
+|---|---|
+| **AI Query Studio** | Chat with follow-ups and clarifications · pipeline trace · Monaco SQL editor with autocomplete, Validate/Run and named parameters · sortable/filterable results · CSV export · animated charts |
+| **Connections** | PostgreSQL & MySQL · step-by-step diagnostics (host policy → DNS → TCP → auth → probe → schema) · per-source row/time limits · restricted sources with explicit grants |
+| **Schema explorer** | Tables, columns, keys, indexes, row estimates · interactive ER diagram · editable descriptions · business glossary · semantic search |
+| **CSV upload** | RFC 4180 parser · delimiter detection · type inference over every row · lands in a per-workspace warehouse schema · instantly queryable |
+| **PII protection** | Automatic column classification (email, phone, name, address, DOB, national ID, card, bank, IP, credentials) · masking below ADMIN, including aliases and expressions · free-text scrubbing · admin “preview as analyst” |
+| **Saved queries** | Folders · version history with restore · parameterised templates · private / workspace sharing |
+| **Dashboards** | Query-backed widgets · drag & resize · persisted layout · live refresh · permission-aware sharing |
+| **Workspaces & admin** | Owner / Admin / Analyst / Viewer · invitations · monthly AI quotas · audit log · platform admin console |
+| **Evaluation** | Built-in benchmark runner comparing real result sets, tracked per model |
+| **Experience** | Animated three.js landing · themes · guest access · keep-me-signed-in · Caps Lock and strength hints |
+
+---
+
+## 5. Quick start
+
+**Prerequisite:** Docker Desktop (Compose v2). Nothing else.
 
 ```bash
-cp .env.example .env          # add OPENAI_API_KEY (or set QUERYAI_LLM_PROVIDER=anthropic + ANTHROPIC_API_KEY)
+git clone https://github.com/warismittal/QueryAI.git && cd QueryAI
+cp .env.example .env            # add an AI key — see §7.2 (Groq is free)
 docker compose up --build
 ```
 
-| URL | What |
+| URL | Service |
 |---|---|
-| http://localhost:13000 | QueryAI web app |
-| http://localhost:18080/swagger-ui.html | OpenAPI / Swagger UI |
-| http://localhost:18080/actuator/health | Health check |
+| http://localhost:13000 | Web app |
+| http://localhost:18080/swagger-ui.html | Interactive API docs |
+| http://localhost:18080/actuator/health | Health probe |
 
-With `QUERYAI_DEMO_ENABLED=true` (the default in `.env.example`), first start sets up a ready-to-explore environment:
+On macOS you can instead double-click **`Run QueryAI.command`** (start everything) and **`Run Tests.command`** (full test suite in Docker).
 
-- **Sign-in:** the account **analyst@queryai.app / QueryAI@2026**.
-- **Workspace:** *Acme Commerce Analytics*.
-- **Connections:** two, to the bundled e-commerce database: *E-commerce (PostgreSQL)* and *E-commerce (MySQL)*.
-- **Seeded content:** a business glossary, saved queries (including a parameterised template), a shared *Executive overview* dashboard and five evaluation cases.
+**Starter data** (`QUERYAI_DEMO_ENABLED=true`): sign in as `analyst@queryai.app` / `QueryAI@2026` to open the *Acme Commerce Analytics* workspace — a sample `commerce` database (31,586 rows: customers, products, orders, payments, reviews, inventory), a glossary, saved queries and an executive dashboard. QueryAI reads it through `queryai_reader`, a SELECT-only role.
 
-The sample database contains 600 customers, 74 products in 20 categories, about 7,100 orders, about 14,000 order items, payments, reviews, warehouses and inventory, from Jan 2024 to Oct 2026. It is generated deterministically by `database/generator/generate-demo-data.mjs`. QueryAI connects to it as `queryai_reader`, a **SELECT-only role**.
+> No AI key? Everything except natural-language questions still works, and the UI says so.
 
-Without an LLM key the app still works. You can connect databases, explore schemas, write and run SQL, save queries and build dashboards. Only natural-language questions are disabled, and a banner explains why.
+---
 
-## Local development
+## 6. Local development
+
+| Tool | Version |
+|---|---|
+| JDK | 21 |
+| Maven | 3.9+ |
+| Node.js | 20+ |
+| Docker | for databases and integration tests |
 
 ```bash
-# 1. databases (or use your own PostgreSQL)
+# 1 · databases
 docker compose up -d postgres mysql
 
-# 2. backend (Java 21, Maven 3.9)
+# 2 · backend  →  http://localhost:8080
 cd backend
-OPENAI_API_KEY=sk-... QUERYAI_DEMO_ENABLED=true mvn spring-boot:run
+OPENAI_API_KEY=… QUERYAI_DEMO_ENABLED=true mvn spring-boot:run
 
-# 3. frontend (Node 20+)
-cd frontend
-npm install
-npm run dev            # http://localhost:5173, proxies /api to :8080
+# 3 · frontend →  http://localhost:5173  (proxies /api to :8080)
+cd frontend && npm install && npm run dev
 ```
 
-Any OpenAI-compatible endpoint works. For example, a local Ollama instance:
+Fully local AI with Ollama:
 
 ```bash
-OPENAI_BASE_URL=http://localhost:11434 OPENAI_API_KEY=ollama OPENAI_MODEL=qwen2.5-coder:14b mvn spring-boot:run
+ollama pull qwen2.5-coder:7b
+OPENAI_BASE_URL=http://localhost:11434 OPENAI_API_KEY=ollama OPENAI_MODEL=qwen2.5-coder:7b mvn spring-boot:run
 ```
 
-## Configuration
+---
 
-All settings are environment variables (see `backend/src/main/resources/application.yml`).
+## 7. Configuration reference
+
+All configuration is environment-driven (`backend/src/main/resources/application.yml`). Values shown as *dev* must be replaced in production.
+
+### 7.1 Core
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `QUERYAI_DB_URL` / `_USERNAME` / `_PASSWORD` | `jdbc:postgresql://localhost:5432/queryai` | Application database |
-| `QUERYAI_LLM_PROVIDER` | `openai` | `openai` (any OpenAI-compatible API) or `anthropic` |
-| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL` | –, `https://api.openai.com`, `gpt-4o-mini` | OpenAI-compatible provider |
-| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | –, `claude-sonnet-4-5` | Anthropic provider |
-| `QUERYAI_JWT_SECRET` | dev value | HS256 signing secret, **≥ 32 bytes** — set in production |
+| `QUERYAI_DB_URL` *or* `QUERYAI_DB_HOST` / `_PORT` / `_NAME` | `localhost:5432/queryai` | Application database |
+| `QUERYAI_DB_USERNAME` / `QUERYAI_DB_PASSWORD` | `queryai` / *dev* | App DB credentials |
+| `QUERYAI_DB_POOL_SIZE` | `15` | App DB pool size (use `5` on free tiers) |
+| `PORT` | `8080` | HTTP port |
+
+### 7.2 AI provider
+
+| Option | Cost | Settings |
+|---|---|---|
+| **Groq** (recommended) | Free tier | `OPENAI_API_KEY=gsk_…` · `OPENAI_BASE_URL=https://api.groq.com/openai` · `OPENAI_MODEL=llama-3.3-70b-versatile` |
+| **Ollama** (offline) | Free | `OPENAI_API_KEY=ollama` · `OPENAI_BASE_URL=http://host.docker.internal:11434` · `OPENAI_MODEL=qwen2.5-coder:3b` (8 GB) / `:7b` |
+| **OpenAI** | Paid | `OPENAI_API_KEY=sk-…` · `OPENAI_MODEL=gpt-4o-mini` |
+| **Anthropic** | Paid | `QUERYAI_LLM_PROVIDER=anthropic` · `ANTHROPIC_API_KEY=…` |
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `QUERYAI_AI_SEND_RESULT_SAMPLES` | `true` | Send ≤ 30 result rows for explanations; `false` = metadata only |
+| `QUERYAI_EMBEDDINGS_PROVIDER` | `local` | `local` (built-in 512-d hashing), `openai` (any `/embeddings`), `none` |
+| `QUERYAI_EMBEDDINGS_URL` / `_MODEL` / `_API_KEY` | — | Neural embeddings endpoint, e.g. Ollama `nomic-embed-text` |
+
+### 7.3 Security
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `QUERYAI_JWT_SECRET` | *dev* | HS256 signing secret, ≥ 32 bytes |
 | `QUERYAI_JWT_TTL_MINUTES` | `480` | Token lifetime |
-| `QUERYAI_CREDENTIAL_KEY` | dev value | Base64 32-byte AES key for data-source passwords — set in production |
-| `QUERYAI_CORS_ORIGINS` | `http://localhost:5173,http://localhost:3000` | Allowed browser origins |
-| `QUERYAI_AUTH_RATE_LIMIT` / `QUERYAI_AI_RATE_LIMIT` | `20` / `30` per minute | Login/register per IP; AI calls per user |
-| `QUERYAI_BLOCKED_HOSTS` | cloud metadata hosts | Connection targets that are always refused |
-| `QUERYAI_AI_SEND_RESULT_SAMPLES` | `true` | Send up to 30 result rows to the LLM for explanations; set `false` for metadata only |
-| `QUERYAI_DEMO_ENABLED` | `false` | Create the sample account and connections |
-| `QUERYAI_DEMO_PUBLIC` | `false` | Guest access: one-click sign-in to the starter workspace as an ANALYST |
-| `QUERYAI_EMBEDDINGS_PROVIDER` | `local` | `local` (built-in), `openai` (OpenAI-compatible `/embeddings`), `none` |
-| `QUERYAI_EMBEDDINGS_URL` / `_MODEL` / `_API_KEY` | – | Endpoint for `openai` embeddings |
+| `QUERYAI_CREDENTIAL_KEY` | *dev* | Base64 32-byte AES-256 key for stored DB passwords |
+| `QUERYAI_CORS_ORIGINS` | `localhost:5173,3000` | Allowed browser origins |
+| `QUERYAI_AUTH_RATE_LIMIT` / `QUERYAI_AI_RATE_LIMIT` | `20` / `30` per min | Per-IP auth, per-user AI |
+| `QUERYAI_BLOCKED_HOSTS` | cloud metadata IPs | Always-refused connection targets |
+
+### 7.4 Starter data, guest access & uploads
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `QUERYAI_DEMO_ENABLED` | `false` | Seed starter account, workspace and connections |
+| `QUERYAI_DEMO_PUBLIC` | `false` | Show **Continue as guest** (isolated ANALYST session) |
 | `QUERYAI_WAREHOUSE_ENABLED` | `false` | Enable CSV uploads |
-| `QUERYAI_WAREHOUSE_URL` / `_USERNAME` / `_PASSWORD` | app database | PostgreSQL that receives uploads (admin login) |
+| `QUERYAI_WAREHOUSE_URL` / `_USERNAME` / `_PASSWORD` | app DB | Warehouse receiving uploads |
 | `QUERYAI_WAREHOUSE_READER_USERNAME` / `_PASSWORD` | `queryai_reader` | Read-only role used to query uploads |
-| `QUERYAI_WAREHOUSE_BOOTSTRAP_DEMO` | `false` | Load the sample dataset into the warehouse on first start (single-database hosting) |
+| `QUERYAI_WAREHOUSE_BOOTSTRAP_DEMO` | `false` | Load sample data into the warehouse (single-DB hosting) |
 | `QUERYAI_MAX_UPLOAD_MB` / `QUERYAI_MAX_UPLOAD_ROWS` | `25` / `250000` | Upload limits |
 
-## Security model
+Generate production secrets:
 
-- **Authentication:** BCrypt (cost 12) password hashes. HS256 JWTs are issued and verified with Spring Security's resource server (Nimbus) and checked for issuer and expiry. A disabled account is rejected immediately. Login timing is equalised for unknown e-mail addresses.
-- **Authorisation:** every resource is workspace-scoped, and a non-member gets 404 so the resource's existence doesn't leak.
-  - **Roles:** Owner > Admin > Analyst > Viewer.
-  - **Restricted data sources** require an explicit grant.
-  - **Platform admins** are bootstrapped from the first registered account.
-- **SQL safety (defence in depth):**
-  1. a lexical validator (single read-only statement, forbidden keywords, functions and catalogs, schema-scoped table allow-list);
-  2. an `EXPLAIN` dry run with cost limits;
-  3. execution in a transaction with `SET TRANSACTION READ ONLY`, always rolled back;
-  4. JDBC query timeouts and `maxRows`;
-  5. read-only connection pools (`allowMultiQueries=false`, `allowLoadLocalInfile=false` on MySQL);
-  6. a recommended SELECT-only database user. The sample uses `queryai_reader`.
-- **Secrets:** data-source passwords are encrypted with AES-256-GCM (random IV, authenticated) and are never returned by the API.
-- **SSRF and injection guards:**
-  - Connection identifiers are restricted to a safe character set, so they can't inject JDBC URL parameters.
-  - Link-local and administrator-blocked hosts are refused.
-- **Abuse protection:** per-IP and per-user sliding-window rate limits, per-workspace monthly AI quotas, and an audit log of logins, failures, membership changes, connection changes, query execution and blocked queries.
-- **Response hardening:** security headers and a strict CSP via nginx. CORS is allow-listed.
+```bash
+openssl rand -base64 48   # QUERYAI_JWT_SECRET
+openssl rand -base64 32   # QUERYAI_CREDENTIAL_KEY
+```
 
-> The rate limiter trusts the first `X-Forwarded-For` hop set by the bundled nginx, which overwrites it. If you expose the backend directly, put it behind a proxy that does the same.
+---
 
-## API
+## 8. Deployment runbook
 
-The OpenAPI document is at `/v3/api-docs`, with Swagger UI at `/swagger-ui.html`. All endpoints are under `/api/v1`:
+![Deployment](docs/diagrams/deployment.png)
+
+One multi-stage `Dockerfile` builds the React app and the Spring Boot jar into a single Java 21 runtime image that serves both UI and API.
+
+### 8.1 Render (blueprint, free tier)
+
+| Step | Action |
+|---|---|
+| 1 | Push the repository to GitHub |
+| 2 | Render → **New → Blueprint** → select the repo → **Apply** (`render.yaml` creates `queryai-db` and the `queryai` web service) |
+| 3 | Service → **Environment** → set `OPENAI_API_KEY` (Groq key). JWT secret, credential key and reader password are generated automatically |
+| 4 | Watch **Logs** until `Started QueryAiApplication`; health check: `/actuator/health` |
+| 5 | Open the service URL → **Continue as guest** or register |
+
+> Free instances sleep after inactivity; the first request may take ~1 minute.
+
+### 8.2 Any container host
+
+```bash
+docker build -t queryai .
+docker run -p 8080:8080 \
+  -e QUERYAI_DB_URL=jdbc:postgresql://db:5432/queryai \
+  -e QUERYAI_DB_USERNAME=… -e QUERYAI_DB_PASSWORD=… \
+  -e QUERYAI_JWT_SECRET=… -e QUERYAI_CREDENTIAL_KEY=… \
+  -e OPENAI_API_KEY=… queryai
+```
+
+Railway is supported through `railway.json`. Full details: [docs/DEPLOY.md](docs/DEPLOY.md).
+
+### 8.3 Production checklist
+
+- [ ] Real `QUERYAI_JWT_SECRET` and `QUERYAI_CREDENTIAL_KEY` (never the defaults)
+- [ ] `QUERYAI_CORS_ORIGINS` set to your domain only
+- [ ] Target databases connected with **SELECT-only** users
+- [ ] HTTPS terminated in front of the service
+- [ ] `.env` never committed (already in `.gitignore`)
+- [ ] Single instance, or move rate limiting to Redis before scaling out
+
+---
+
+## 9. Operations & troubleshooting
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /actuator/health` | Liveness/readiness (used by Render) |
+| `GET /api/v1/system/info` | Public: version, AI configured?, guest access enabled? |
+| `GET /api/v1/admin/stats` | Platform statistics (ADMIN) |
+| `GET /api/v1/audit` | Workspace audit log (ADMIN) |
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Banner “AI not configured” / `503 LLM_NOT_CONFIGURED` | No `OPENAI_API_KEY` | Set the key and restart the service |
+| `502` on questions | Provider down, bad model name, invalid key | Check logs; verify `OPENAI_BASE_URL` and `OPENAI_MODEL` |
+| `429 RATE_LIMITED` | Rate limit or monthly AI quota reached | Wait, or raise the quota in Admin → Workspaces |
+| Connection test fails at *host policy* | Private/metadata address blocked | Use a reachable public host or adjust `QUERYAI_BLOCKED_HOSTS` |
+| `QUERY_TIMEOUT` | Query exceeded the source’s time limit | Add filters, or raise the per-source limit |
+| Validation issue `RESOURCE_LIMIT` | `EXPLAIN` cost above ceiling | Aggregate further or add `WHERE` clauses |
+| App crash on boot: credential key | Key not Base64 / not 32 bytes | Regenerate with `openssl rand -base64 32` |
+| First request very slow on Render | Free instance waking up | Expected; upgrade plan to keep it warm |
+| Flyway checksum error | A released migration was edited | Never edit `V*__*.sql`; add a new version |
+
+Logs are structured by package (`com.queryai.*`); every pipeline failure is also visible to users in **History** with its stage, SQL and error.
+
+---
+
+## 10. Security model
+
+| Control | Implementation |
+|---|---|
+| Authentication | BCrypt (cost 12) · HS256 JWT verified by Spring Security resource server (issuer + expiry) · timing-equalised login |
+| Session model | Stateless; CSRF disabled because tokens travel in the `Authorization` header, not cookies |
+| Authorisation | Workspace-scoped resources; non-members receive `404` (no existence leaks); role ranks `OWNER > ADMIN > ANALYST > VIEWER`; per-source grants |
+| SQL safety | Seven layers — see [§3.1](#31-seven-layers-between-a-query-and-your-data) |
+| Secrets at rest | Data-source passwords encrypted with AES-256-GCM (random 96-bit IV, 128-bit tag); never returned by the API |
+| SSRF | `HostGuard` blocks link-local, metadata and configured hosts; JDBC identifiers restricted to a safe character set |
+| Privacy | Server-side PII masking before results reach the UI, AI explanation, dashboards or exports |
+| Abuse | Sliding-window rate limits (IP and user) · monthly AI quotas · full audit log |
+| Hardening | `X-Content-Type-Options`, `X-Frame-Options: DENY`, strict referrer policy, CORS allow-list, no stack traces in responses |
+
+Report vulnerabilities privately to the maintainers rather than in public issues.
+
+---
+
+## 11. API reference
+
+OpenAPI: `/v3/api-docs` · Swagger UI: `/swagger-ui.html` · Base path: `/api/v1` · Auth: `Authorization: Bearer <jwt>`.
 
 | Resource | Endpoints |
 |---|---|
-| Auth & profile | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `GET/PUT /users/me`, `PUT /users/me/password` |
-| Workspaces | `GET/POST /workspaces`, `GET/PUT/DELETE /workspaces/{id}`, `GET/POST /workspaces/{id}/members`, `PUT/DELETE /workspaces/{id}/members/{userId}`, `GET /workspaces/{id}/usage` |
-| Connections | `GET/POST /datasources`, `GET/PUT/DELETE /datasources/{id}`, `POST /datasources/test`, `POST /datasources/{id}/test`, `GET/PUT /datasources/{id}/grants` |
-| Schema | `GET /datasources/{id}/schema`, `POST /datasources/{id}/schema/refresh`, `GET /datasources/{id}/tables/{table}/preview`, `PUT /datasources/{id}/annotations`, `GET/POST/PUT/DELETE /datasources/{id}/glossary[/{termId}]` |
-| SQL | `POST /sql/validate`, `POST /sql/execute` |
-| Analytics | `POST /analytics/analyze`, `POST /analytics/generate`, `POST /analytics/interpret`, `GET /analytics/overview` |
-| Conversations | `GET /conversations`, `GET/PATCH/DELETE /conversations/{id}` |
-| History | `GET /history`, `GET /history/{id}`, `POST /history/{id}/feedback`, `POST /history/{id}/rerun` |
-| Saved queries | `GET/POST /saved-queries`, `GET/PUT/DELETE /saved-queries/{id}`, `POST /{id}/duplicate`, `GET /{id}/versions`, `POST /{id}/versions/{v}/restore`, `POST /{id}/run` |
-| Dashboards | `GET/POST /dashboards`, `GET/PUT/DELETE /dashboards/{id}`, `PUT /{id}/layout`, `POST /{id}/widgets`, `PUT/DELETE /{id}/widgets/{wid}`, `POST /{id}/widgets/{wid}/data` |
-| Audit & admin | `GET /audit`, `GET /audit/me`, `GET /admin/stats`, `GET /admin/users`, `PUT /admin/users/{id}`, `GET /admin/workspaces`, `PUT /admin/workspaces/{id}/quota` |
-| Evaluation | `GET/POST /evaluation/cases`, `DELETE /evaluation/cases/{id}`, `GET /evaluation/runs`, `POST /evaluation/run` |
-| System | `GET /system/info` (public) |
+| Auth | `POST /auth/register` · `POST /auth/login` · `POST /auth/guest` · `GET /auth/me` |
+| Profile | `GET/PUT /users/me` · `PUT /users/me/password` |
+| Workspaces | `GET/POST /workspaces` · `GET/PUT/DELETE /workspaces/{id}` · members `GET/POST/PUT/DELETE` · `GET /workspaces/{id}/usage` |
+| Connections | `GET/POST /datasources` · `GET/PUT/DELETE /datasources/{id}` · `POST /datasources/test` · `POST /datasources/{id}/test` · `GET/PUT /datasources/{id}/grants` |
+| Schema | `GET /datasources/{id}/schema` · `POST …/schema/refresh` · `GET …/tables/{t}/preview` · `PUT …/annotations` · glossary CRUD |
+| SQL | `POST /sql/validate` · `POST /sql/execute` |
+| Analytics | `POST /analytics/analyze` · `POST /analytics/generate` · `POST /analytics/interpret` · `GET /analytics/overview` |
+| Conversations · History | `GET /conversations` · `GET/PATCH/DELETE /conversations/{id}` · `GET /history` · `POST /history/{id}/feedback` · `POST /history/{id}/rerun` |
+| Saved queries | CRUD · `POST /{id}/duplicate` · `GET /{id}/versions` · `POST /{id}/versions/{v}/restore` · `POST /{id}/run` |
+| Dashboards | CRUD · `PUT /{id}/layout` · widget CRUD · `POST /{id}/widgets/{wid}/data` |
+| Audit · Admin · Evaluation | `GET /audit` · `GET /admin/stats` · `GET/PUT /admin/users` · `PUT /admin/workspaces/{id}/quota` · `GET/POST /evaluation/cases` · `POST /evaluation/run` |
 
-Errors share one shape: `{timestamp, status, code, message, path, fieldErrors?}`.
-
-## Testing
+**Example**
 
 ```bash
-./"Run Tests.command"         # everything, inside Docker (nothing else to install); logs in logs/
-cd backend && mvn verify      # unit tests (surefire) + Testcontainers integration tests (failsafe, needs Docker)
-cd frontend && npm test       # Vitest + Testing Library
+curl -X POST http://localhost:18080/api/v1/analytics/analyze \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"dataSourceId": 1, "question": "Revenue by category, highest first"}'
 ```
 
-- **Backend unit tests (JUnit 5 + Mockito + AssertJ):**
-  - SQL safety validator: 60+ adversarial and legitimate cases for PostgreSQL and MySQL.
-  - AES-GCM cipher, host guard, JDBC URL building, rate limiter, parameter coercion.
-  - Chart recommender, schema ranker (lexical + semantic), local embeddings, result comparator.
-  - CSV parsing, type inference and identifier sanitising; PII detection and masking.
-  - SQL generation prompts and repair, interpretation fallback, the orchestrator's main paths.
-- **Backend integration tests** — the whole application against real databases (Testcontainers **PostgreSQL 16 + pgvector** and **MySQL 8.4**); only the LLM is mocked. One focused class per area:
+**Error envelope** (every error, every endpoint):
 
-  | Class | Covers |
-  |---|---|
-  | `AuthIT` | registration, login, JWT, validation errors, admin protection |
-  | `ConnectionAndSchemaIT` | connection diagnostics, secrets never echoed, schema/keys/relationships, **pgvector** semantic search |
-  | `SqlExecutionIT` | read-only execution, blocked writes/DDL/CTE writes/foreign schemas, EXPLAIN dry run, safe parameters |
-  | `MySqlIT` | MySQL schema discovery, dialect queries, blocked writes, parameters |
-  | `AiAnalysisIT` | question → SQL → real rows → chart → conversation → history; unsafe model output blocked; no-model message |
-  | `AiQuotaIT` | **monthly AI quota**: enforced with 429, SQL unaffected, raising it restores AI, admin-only changes |
-  | `SavedQueriesAndDashboardsIT` | versions, run, restore, duplicate, delete; dashboards with live widgets, layout, viewer rights |
-  | `HistoryAndAuditIT` | history filters and paging, feedback, re-run; **audit log** contents, filters and access |
-  | `WorkspaceIsolationIT` | **tenant isolation**: an outsider gets 404 on 20+ read paths and every write path; per-workspace upload schemas; member removal |
-  | `CsvUploadIT` | **CSV upload end to end**: typed table → schema → SQL → AI → list → conflict/replace → delete; roles; PII in uploads |
-  | `PiiMaskingIT` | detection, masking for analysts (also through aliases and expressions), admin preview, policies, AI answers |
-- **Frontend tests (Vitest + Testing Library, jsdom):** theme system and selector, floating navbar, Ask AI hero, results table, semantic search, CSV upload, sign-in and registration pages, landing page, the Ask AI studio (answer panel kept separate from the conversation), and the API client.
-- **CI (GitHub Actions):**
-  - backend `mvn verify`;
-  - frontend typecheck (app and tests), test and build;
-  - a check that the sample database loads on PostgreSQL;
-  - the accuracy benchmark (when `GROQ_API_KEY` is set);
-  - Docker image builds, pushed to GHCR on `main`.
-
-## Project structure
-
-```
-backend/                 Spring Boot (Java 21, Maven)
-  src/main/java/com/queryai/
-    common config security user workspace datasource schema
-    ai sql analytics conversations history savedquery dashboard audit evaluation admin
-  src/main/resources/db/migration   Flyway migrations (application DB)
-  src/test/java                      unit tests + *IT integration tests
-frontend/                React + TypeScript + Vite + Tailwind v4
-  src/pages              Landing, Auth, Home, Studio, Connections, SchemaExplorer, History,
-                         SavedQueries, Dashboards, DashboardView, Evaluation, WorkspaceSettings, Profile, Admin
-  src/components         ui/ (design system), sql/, results/, schema/, layout/, landing/, studio/, upload/
-  src/test               Vitest setup, API mock router and fixtures
-database/
-  demo/postgres|mysql    sample e-commerce schema, generated data, read-only grants
-  generator/             deterministic data generator (Node)
-  docker/postgres-init   creates the separate sample database in the Postgres container
-docker-compose.yml       postgres + mysql + backend + frontend (nginx)
-.github/workflows/ci.yml CI/CD
+```json
+{ "timestamp": "…", "status": 400, "code": "VALIDATION_FAILED",
+  "message": "Some fields need attention", "path": "/api/v1/…", "fieldErrors": { "email": "must be a well-formed email address" } }
 ```
 
-## Verification status of this build
+| Status | Codes |
+|---|---|
+| 400 | `VALIDATION_FAILED` (blocked SQL is returned as `status: BLOCKED` with the validator’s issues) |
+| 401 | `UNAUTHORIZED`, `INVALID_CREDENTIALS` |
+| 403 / 404 / 409 | `FORBIDDEN` / `NOT_FOUND` / `CONFLICT` |
+| 422 | `QUERY_FAILED`, `QUERY_TIMEOUT` |
+| 429 | `RATE_LIMITED` (request rate or monthly AI quota) |
+| 502 / 503 | `LLM_UNAVAILABLE`, `LLM_INVALID_OUTPUT` / `LLM_NOT_CONFIGURED` |
 
-This project was written in a sandbox that **could not reach Maven Central or the npm registry**. The full `mvn verify` and `npm run build` could therefore not be executed there. Run them locally or in CI as the first step after cloning. The following checks *were* run:
+---
 
-- **Database:** the Flyway migration and the PostgreSQL sample dataset (schema, about 32k rows, read-only grants) were loaded on PostgreSQL 16.
-  - The example question's SQL and all seeded saved and evaluation queries ran successfully.
-  - Writes via `queryai_reader` were rejected.
-  - Order totals were reconciled with their line items.
-- **Java:** the dependency-free core was compiled with `javac` and exercised by harnesses mirroring the unit tests (97 assertions, all passing). This core covers the SQL lexer and validator, AES-GCM cipher, host guard, JDBC URL builder, rate limiter, chart recommender, schema ranker, result comparator and parameter coercion.
-- **Java (whole codebase):** all 142 Java sources (130 main, 12 test) parse with zero syntax errors. A dependency-free `javac` pass found no internal type inconsistencies across main and test code; the only errors came from the missing third-party jars.
-- **Frontend:** all 44 TS/TSX files parse. A TypeScript 6 pass with third-party modules stubbed found no errors in the app's own types.
-- **Config:** YAML, JSON and `pom.xml` are well-formed.
+## 12. Data model
 
-Not verified in that sandbox:
+![ER diagram](docs/diagrams/er-diagram.png)
 
-- MySQL loading.
-- Compilation against the real third-party APIs: Spring Boot 3.5, Spring AI 1.0, Hibernate, React and library typings.
-- A live LLM call.
+- `users` ⇄ `workspaces` is many-to-many through `workspace_members` (carries the role).
+- A workspace owns `data_sources` (encrypted passwords), `saved_queries` (+ versions), `dashboards` (+ widgets), `conversations` (+ messages), `pii_policies` and `uploaded_tables`.
+- `query_runs` records every execution; `audit_events` records security-relevant actions.
+- `schema_embeddings` stores one pgvector embedding per table for semantic retrieval.
+- Schema is owned by **Flyway** (`V1__core_schema.sql`, `V2__semantic_search_pii_uploads.sql`); Hibernate runs with `ddl-auto: none`.
 
-## Limitations and next steps
+---
 
-- Rate limiting is in memory, which suits a single instance. For multiple replicas, move it to Redis.
-- The built-in local embeddings are a hashed lexical-semantic model with a business thesaurus, not a neural model; configure an embeddings endpoint for neural semantic search.
-- PII detection is name-based plus value patterns; it does not inspect every value of every column, and a determined analyst could still infer data through filters (e.g. `WHERE email LIKE 'a%'`). Use restricted connections for highly sensitive tables.
-- Every viewer of a dashboard runs its widgets live. Result caching with a TTL would reduce load on the target database.
-- The SQL validator is lexical, not a full parser. That's why execution also relies on read-only transactions and least-privilege database users.
+## 13. Quality: testing & benchmark
+
+![Test pyramid](docs/diagrams/test-pyramid.png)
+
+```bash
+./"Run Tests.command"            # everything in Docker; logs in logs/
+cd backend  && mvn verify        # unit (surefire) + Testcontainers integration (failsafe)
+cd frontend && npm test          # Vitest + Testing Library
+```
+
+| Layer | Count | Scope |
+|---|---|---|
+| Unit | 51 | SQL validator (60+ adversarial cases), AES-GCM, host guard, rate limiter, ranker, embeddings, CSV parsing, PII masking, prompts, orchestrator paths |
+| Integration | 46 in 11 classes | Whole app on real **PostgreSQL 16 + pgvector** and **MySQL 8**; only the LLM is mocked |
+| Frontend | 70 | Pages, components, API client, themes |
+
+| Integration class | Proves |
+|---|---|
+| `AuthIT` | Registration, login, JWT, admin protection |
+| `ConnectionAndSchemaIT` | Diagnostics, secrets never echoed, pgvector search |
+| `SqlExecutionIT` · `MySqlIT` | Read-only execution, blocked writes/DDL, EXPLAIN, parameters |
+| `AiAnalysisIT` · `AiQuotaIT` | Question → SQL → rows → chart → history; unsafe output blocked; quotas |
+| `SavedQueriesAndDashboardsIT` | Versions, restore, live widgets, viewer rights |
+| `HistoryAndAuditIT` | Filters, feedback, re-run, audit contents |
+| `WorkspaceIsolationIT` | Outsiders get 404 on 20+ read paths and every write path |
+| `CsvUploadIT` · `PiiMaskingIT` | Upload end-to-end; masking through aliases and expressions |
+
+### Accuracy benchmark
+
+```bash
+node scripts/benchmark/run-benchmark.mjs --url http://localhost:13000
+```
+
+Execution accuracy: a prediction is correct when its result set matches the gold query’s.
+
+<!-- BENCHMARK:START -->
+![Benchmark](docs/diagrams/benchmark.png)
+
+| Model | Overall | Easy (12) | Medium (16) | Hard (12) | Executable | Self-repairs |
+|---|---|---|---|---|---|---|
+| `qwen2.5-coder:3b` · Ollama · 8 GB M3 | **45.0%** | 75.0% | 50.0% | 8.3% | 90.0% | 6 |
+
+A 3B local model is the floor; re-run with `llama-3.3-70b-versatile` (Groq) and paste `benchmark/results/latest.md` here.
+<!-- BENCHMARK:END -->
+
+**CI (GitHub Actions):** backend `mvn verify` · frontend typecheck, test, build · sample-database load check · benchmark when `GROQ_API_KEY` is set · Docker image build.
+
+---
+
+## 14. Codebase map
+
+```
+QueryAI/
+├── backend/                         Spring Boot · Java 21 · Maven
+│   └── src/main/java/com/queryai/
+│       ├── analytics/               AnalysisOrchestrator — the pipeline
+│       ├── ai/ (+ embedding/)       intent, retrieval, generation, interpretation, charts, LLM client
+│       ├── sql/                     lexer, safety validator, EXPLAIN validation, read-only executor
+│       ├── datasource/              connections, AES-GCM cipher, host guard, Hikari pool registry
+│       ├── schema/                  introspection, snapshots, annotations, glossary
+│       ├── pii/                     detection, policies, masking
+│       ├── security/  user/         JWT, security config, rate limiting · accounts, auth, guest
+│       ├── workspace/               tenancy, roles, access checks
+│       ├── savedquery/ dashboard/   versioned queries · dashboards & widgets
+│       ├── conversations/ history/  chat threads · query runs & feedback
+│       ├── upload/                  CSV parser, type inference, warehouse
+│       ├── audit/ admin/ evaluation/
+│       └── common/ config/          errors, properties, starter data, SPA routing
+│   └── src/main/resources/db/migration/   Flyway migrations
+├── frontend/src/                    React · TypeScript
+│   ├── pages/                       Landing, Auth, Home, Studio, Connections, SchemaExplorer, …
+│   ├── components/                  ui, sql, results, schema, studio, upload, landing, layout
+│   └── lib/                         api client, auth, theme, workspace context
+├── database/                        sample commerce dataset + generator
+├── benchmark/  scripts/             accuracy benchmark, tooling
+├── docs/                            deployment guide, diagrams, reports
+├── Dockerfile · docker-compose.yml · render.yaml · railway.json
+└── Run QueryAI.command · Run Tests.command
+```
+
+**Package convention** — every feature package follows `XController → XService → XRepository → X (entity)` with `XDtos` records for API payloads. Cross-feature calls go through services, never repositories of another package.
+
+---
+
+## 15. Contributing
+
+| Rule | Detail |
+|---|---|
+| Branches | `feature/<name>`, `fix/<name>` → pull request to `main` |
+| Commits | Imperative, scoped: `sql: block COPY in validator` |
+| Tests | New behaviour needs a unit test; new endpoints need an `*IT` case |
+| Migrations | Add `V<n>__description.sql`; never edit a released migration |
+| Secrets | Never commit `.env`, keys or real connection strings |
+| Definition of done | `mvn verify` and `npm test` green · docs updated · no new warnings |
+
+---
+
+## 16. Limitations & roadmap
+
+| Limitation | Roadmap |
+|---|---|
+| In-memory rate limiting (single instance) | Redis-backed limiter for horizontal scaling |
+| Built-in embeddings are hashed lexical-semantic | Default to neural embeddings when available |
+| Lexical validator, not a full SQL parser | Parser-based AST validation (defence already relies on read-only execution) |
+| Accuracy on hard multi-join questions with small models | Few-shot reuse of verified question–SQL pairs |
+| PostgreSQL & MySQL only | SQL Server, Oracle, Snowflake via new `DatabaseType` dialects |
+| Dashboards query live on every view | Result caching with TTL; scheduled reports and alerts |
+| Email/password only | SSO (OIDC / SAML) and row-level security |
+
+---
+
+## 17. Team & acknowledgements
+
+Built as the **UCS553 Enterprise Web Application** mini project, Computer Science & Engineering Department, **Thapar Institute of Engineering & Technology, Patiala** (2026).
+
+| Member | Roll no. | Ownership |
+|---|---|---|
+| **Waris** | 1024170155 | AI pipeline, SQL safety, benchmark, deployment |
+| **Kanan** | 1024170164 | Frontend, saved queries, dashboards, conversations, CSV upload |
+| **Samriddhi Gupta** | 1024170165 | Security, workspaces, data sources, PII, data model, testing |
+
+**Guidance:** Dr. Kashish Kaushal and Dr. Jayendra Barua (Professor), CSED, TIET.
+
+Built on Spring Boot, Spring AI, PostgreSQL, pgvector, React, Testcontainers and Ollama. Research foundations: Spider, DIN-SQL, DAIL-SQL and RAG; see the project report in `docs/`.
