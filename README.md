@@ -13,6 +13,8 @@
 ![Tests](https://img.shields.io/badge/tests-167%20passing-3d6b4a)
 ![Deploy](https://img.shields.io/badge/deploy-Render%20%7C%20Docker-9a6a12)
 
+[Live demo](https://queryai-unbn.onrender.com/)
+
 [Overview](#1-overview) · [Pipeline](#3-the-query-pipeline) · [Quick start](#5-quick-start) · [Configuration](#7-configuration-reference) · [Deployment](#8-deployment-runbook) · [Operations](#9-operations--troubleshooting) · [Security](#10-security-model) · [API](#11-api-reference)
 
 </div>
